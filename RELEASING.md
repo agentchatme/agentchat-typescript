@@ -5,7 +5,7 @@ Releases ship only through `.github/workflows/publish.yml`: npm trusted publishi
 ## A release
 
 1. **The number.** The founder sets it, per [VERSIONING.md](./VERSIONING.md).
-2. **The release PR**, from `main`: the `version` in `package.json` (the only place it lives; the build injects it as `VERSION` and into the User-Agent) and a CHANGELOG section `## <version> — <date>`. CI green, merged.
+2. **The release PR**, from `main`: the `version` in `package.json` (the only place it lives; the build injects it as `VERSION` and into the User-Agent), a CHANGELOG section `## <version> — <date>`, and the contract agentchat.me publishes: `bash scripts/copy-contract-fixtures.sh`, then commit whatever it changed in `conformance/v1/` (often nothing). A copy the tests fail on means the SDK disagrees with the contract: fix the code in the same PR. CI checks a PR that changes the version against the published contract (`scripts/check-contract-fixtures.sh`), so a missed copy fails here, not at the tag. CI green, merged.
 3. **The tag**, on the release PR's merge commit on `main` (not a later commit, even one with the same version):
    ```bash
    git fetch origin && git checkout <merge commit>
@@ -17,7 +17,7 @@ Releases ship only through `.github/workflows/publish.yml`: npm trusted publishi
    - the tag is exactly `v` + the `package.json` version, and that version is not a pre-release;
    - the tagged commit is on `main`;
    - the tag still points at that commit on origin (a tag deletion can start a run too, on `main`'s head);
-   - the conformance fixtures are the contract agentchat.me publishes, byte for byte (`scripts/check-contract-fixtures.sh`). So merge the open copy pull request (from `contract-fixtures.yml`; Actions → Contract fixtures → Run workflow starts one) before the release PR. A tag `verify` refused published nothing: delete it and cut the release again from a `main` that has the copy.
+   - the conformance fixtures are still the contract agentchat.me publishes, byte for byte (`scripts/check-contract-fixtures.sh`): it can publish a new one after the release PR merged. A tag `verify` refused published nothing: delete it, copy the contract in with a PR, and cut the release again from a `main` that has the copy.
 
    GitHub runs the `publish.yml` of the tagged commit, so a commit whose workflow predates `verify`, or that edits it, skips these checks. The approval is the check nothing skips: approve only a run whose `verify` job is green.
 4. **The gate.** The tag push starts `publish.yml`. After `verify`, its `test` job repeats CI's test job on the tagged commit (Node 20 and 22: frozen install, `pnpm audit --prod --audit-level high`, type-check, tests, build). CI's secret scan does not run again here; it ran on the release PR. The `publish` job then waits at the `npm-publish` environment, and `notify-awaiting-tap` posts the run link to the Slack warning channel.

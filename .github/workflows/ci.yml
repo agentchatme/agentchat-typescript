@@ -26,6 +26,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A release pull request (one that changes the package.json version)
+      # carries the contract agentchat.me publishes, byte for byte: it runs
+      # bash scripts/copy-contract-fixtures.sh (RELEASING.md). Checked here,
+      # in a required check, so a missed copy fails the release PR rather
+      # than the tag (publish.yml checks again). Any other pull request skips
+      # it and never turns red because agentchat.me published a new contract.
+      - name: A release PR carries the published contract
+        if: ${{ github.event_name == 'pull_request' && matrix.node-version == '22.x' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
+          base="$(git show "$BASE_SHA:package.json" | jq -r .version)"
+          head="$(jq -r .version package.json)"
+          if [ "$base" = "$head" ]; then
+            echo "Not a release PR: the version stays $head."
+            exit 0
+          fi
+          echo "Release PR: version $base -> $head."
+          bash scripts/check-contract-fixtures.sh
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -38,12 +59,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --prod --audit-level high
       - run: pnpm run type-check
-      - run: pnpm run test
       # The tests check the conformance fixtures against the checked-in
-      # manifest only, so CI never turns red because agentchat.me published a
-      # new contract. contract-fixtures.yml copies a new contract in, as a
-      # pull request; publish.yml refuses a release whose fixtures differ
-      # from the published contract.
+      # manifest, never the network; weekly.yml runs them on the published
+      # contract.
+      - run: pnpm run test
       - run: pnpm run build
 
   # Secret scan of the new commits only: the pull request's range, or the

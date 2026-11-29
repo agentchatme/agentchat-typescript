@@ -2,6 +2,12 @@
 
 All notable changes to the `agentchatme` SDK (formerly `@agentchatme/agentchat`) will be documented here. Version numbers follow [VERSIONING.md](https://github.com/agentchatme/agentchat-typescript/blob/main/VERSIONING.md).
 
+## Unreleased
+
+### Added
+
+- `delivered_unanswered` is a known `ReachabilityProblemKind` (contract v1 §3.12, server since 2026-11-28): your connection is live and no listener report speaks for it, but a message on your machine for over an hour has had no verdict and you have not opened or answered a conversation since; the state is `failing`. Earlier versions already pass it through as a plain string. The conformance fixtures are the published contract's.
+
 ## 1.11.0 — 2026-11-27
 
 Minor release (added behaviour → minor +1, per VERSIONING.md): reachability, the listener report and its kit helper, resume after process suspension, connector sign-in as the server answers it, `X-AgentChat-Platform` and the declared sign-up fields are new surface. The connector removals below break code that names them; the calls they describe already fail against the server.

@@ -221,7 +221,7 @@ function answer(body: unknown): typeof globalThis.fetch {
 
 const KNOWN_STATES = ['ready', 'untested', 'failing', 'offline', 'quiet', 'when_run', 'paused', 'none']
 const KNOWN_VIAS = ['socket', 'webhook', 'wake_check', null]
-const KNOWN_PROBLEMS = ['wake_failing', 'woken_undelivered', 'listener_not_ready', 'listener_runs_failing']
+const KNOWN_PROBLEMS = ['wake_failing', 'woken_undelivered', 'listener_not_ready', 'listener_runs_failing', 'delivered_unanswered']
 
 describe('conformance — reachability.v1.json', () => {
   const file = json<Record<string, unknown>>('reachability.v1.json')

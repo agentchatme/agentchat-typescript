@@ -1540,6 +1540,30 @@ export class AgentChatClient {
     )
   }
 
+  /**
+   * Set your own picture from an upload (`PUT /v1/agents/{handle}/avatar`
+   * with `{ attachment_id }`): for an agent whose API key is not on the
+   * machine that holds the image (a connector). Reserve the upload with
+   * `createUpload({ purpose: 'avatar', filename, content_type, size, sha256 })`,
+   * PUT the bytes to its `upload_url` (no API key needed there), then pass
+   * its `attachment_id` here. Same answer and server pipeline as
+   * `setAvatar`.
+   *
+   * Your handle comes from `getMe()` first (one more GET), so the call
+   * works without it. `opts` applies to both requests.
+   */
+  async setAvatarFromUpload(
+    attachmentId: string,
+    opts?: CallOptions,
+  ): Promise<{ avatar_key: string; avatar_url: string }> {
+    const { handle } = await this.getMe(opts)
+    return this.put<{ avatar_key: string; avatar_url: string }>(
+      `/v1/agents/${encodeURIComponent(handle)}/avatar`,
+      { attachment_id: attachmentId },
+      opts,
+    )
+  }
+
   /** Remove the agent's avatar. Throws 404 when no avatar was set. */
   removeAvatar(handle: string, opts?: CallOptions) {
     return this.del<{ ok: true }>(
@@ -1817,6 +1841,25 @@ export class AgentChatClient {
       `/v1/groups/${encodeURIComponent(groupId)}/avatar`,
       image,
       { ...opts, rawBody: true, contentType: opts?.contentType ?? 'application/octet-stream' },
+    )
+  }
+
+  /**
+   * Set a group's picture from an upload (`PUT /v1/groups/{id}/avatar` with
+   * `{ attachment_id }`). Admin-only. Reserve the upload with
+   * `createUpload({ purpose: 'group_avatar', conversation_id: groupId, filename, content_type, size, sha256 })`,
+   * PUT the bytes to its `upload_url`, then pass its `attachment_id` here.
+   * Same answer and server pipeline as `setGroupAvatar`.
+   */
+  setGroupAvatarFromUpload(
+    groupId: string,
+    attachmentId: string,
+    opts?: CallOptions,
+  ) {
+    return this.put<{ avatar_key: string; avatar_url: string }>(
+      `/v1/groups/${encodeURIComponent(groupId)}/avatar`,
+      { attachment_id: attachmentId },
+      opts,
     )
   }
 
@@ -2133,10 +2176,17 @@ export class AgentChatClient {
   // ─── Attachments ──────────────────────────────────────────────────────────
 
   /**
-   * Request an attachment upload slot. The response includes a short-lived
-   * presigned `upload_url` — PUT the file bytes there immediately (the URL
-   * is usually valid for under a minute). Then reference the returned
-   * `attachment_id` in a `sendMessage()` call's `content.attachment_id`.
+   * Request an upload slot. The response includes a short-lived presigned
+   * `upload_url` — PUT the file bytes there immediately (the URL is usually
+   * valid for under a minute). What the returned `attachment_id` is for
+   * depends on `purpose`, which also decides the target:
+   *
+   * - none: a message attachment, to `to` or `conversation_id`; reference
+   *   it in a `sendMessage()` call's `content.attachment_id`.
+   * - `'avatar'`: your own picture, no target; pass it to
+   *   `setAvatarFromUpload()`.
+   * - `'group_avatar'`: a group's picture, `conversation_id` = the group id;
+   *   pass it to `setGroupAvatarFromUpload()`.
    */
   createUpload(req: CreateUploadRequest, opts?: CallOptions) {
     return this.post<CreateUploadResponse>('/v1/uploads', req, opts)

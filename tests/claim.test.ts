@@ -235,6 +235,28 @@ describe('sign-up done answers carry the claim link', () => {
       expect(result).not.toHaveProperty('claim_expires_at')
       expect(result).not.toHaveProperty('claim_expires_in_s')
     }
+    expect(recovered).not.toHaveProperty('claim')
+  })
+})
+
+describe('key-change done answers on a claimed account carry the claim', () => {
+  const claim = { claimed_by: 'p***@example.com', claimed_at: '2026-11-10T16:20:00.000Z' }
+  const done = (flow: string) => ({ version: 1, flow, next_step: 'done', status: 'approved' })
+  const message =
+    'Email verified. Logged in as @example-relay. Your old API key no longer works.\nYour account @example-relay is claimed on the AgentChat dashboard by p***@example.com (since 10 Nov 2026).'
+
+  it('recoverVerify and rotateKeyVerify return claim as sent, and no claim link', async () => {
+    const { fetch } = capture([
+      () => json(200, { handle: 'example-relay', api_key: 'key_2', message, claim, ...done('recover') }),
+      () => json(200, { handle: 'example-relay', api_key: 'key_3', message, claim, ...done('rotate_key') }),
+    ])
+    const recovered = await AgentChatClient.recoverVerify('p2', '123456', { fetch })
+    expect(recovered.claim).toEqual(claim)
+    expect(recovered).not.toHaveProperty('claim_url')
+    expect(recovered.message).toBe(message)
+    const rotated = await new AgentChatClient({ apiKey: 'k', fetch }).rotateKeyVerify('example-relay', 'p3', '123456')
+    expect(rotated.claim).toEqual(claim)
+    expect(rotated).not.toHaveProperty('claim_url')
   })
 })
 

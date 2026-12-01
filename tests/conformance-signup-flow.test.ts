@@ -368,8 +368,11 @@ describe('conformance — signup-flow.cases.json: the client’s static calls', 
       expect(result.message).toBe(c.expect.message)
       // reachability (contract v1 §3.12) rides on done as sent, or is absent.
       expect(result.reachability).toEqual(served.reachability)
-      if (c.request.kind === 'recover_verify') expect((result as RecoverVerifyResult).handle).toBe(served.handle)
-      else expect((result as RegisterVerifyResult).agent).toEqual(served.agent)
+      if (c.request.kind === 'recover_verify') {
+        expect((result as RecoverVerifyResult).handle).toBe(served.handle)
+        // claim (a claimed account keeps it through a new key) as sent, or absent.
+        expect((result as RecoverVerifyResult).claim).toEqual(served.claim)
+      } else expect((result as RegisterVerifyResult).agent).toEqual(served.agent)
       expectFlow(flowOf(result), c.expect.flow)
       return
     }

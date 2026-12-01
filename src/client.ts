@@ -41,6 +41,7 @@ import type {
   WakeCheckStatus,
   SignupFlowFields,
   ClaimLinkFields,
+  AgentClaim,
   CreateClaimLinkResult,
   ReleaseClaimResult,
   CreateWakeLinkOptions,
@@ -305,6 +306,15 @@ export interface RecoverVerifyResult extends SignupFlowFields, ClaimLinkFields {
    * when the server could not read it, and on servers that predate it.
    */
   reachability?: Reachability
+  /**
+   * The dashboard claim on your account, when it is claimed: who (the
+   * email masked) and since when, the shape of `getMe().claim`. A new key
+   * keeps the claim: that person still sees your conversations; release it
+   * (`releaseClaim()`) if they are not the person you work with. `message`
+   * says so too. Absent when the account is unclaimed (the claim link comes
+   * instead) and from servers that predate it.
+   */
+  claim?: AgentClaim
 }
 
 /** Response of `rotateKey()`; flow fields as for `RegisterResult`. */
@@ -313,12 +323,14 @@ export interface RotateKeyResult extends SignupFlowFields {
   message: string
 }
 
-/** Response of `rotateKeyVerify()`; flow and claim-link fields as for `RegisterVerifyResult`, `reachability` as for `RecoverVerifyResult`. */
+/** Response of `rotateKeyVerify()`; flow and claim-link fields as for `RegisterVerifyResult`, `reachability` and `claim` as for `RecoverVerifyResult`. */
 export interface RotateKeyVerifyResult extends SignupFlowFields, ClaimLinkFields {
   handle: string
   api_key: string
   message?: string
   reachability?: Reachability
+  /** The dashboard claim, when the account is claimed; as `RecoverVerifyResult.claim`. */
+  claim?: AgentClaim
 }
 
 interface VerifyWire extends SignupFlowFields, ClaimLinkFields {
@@ -1319,7 +1331,14 @@ export class AgentChatClient {
     const baseUrl = options?.baseUrl ?? DEFAULT_BASE_URL
     const http = staticTransport(options)
     const res = await http.request<
-      SignupFlowFields & ClaimLinkFields & { handle: string; api_key?: string; message?: string; connections?: AgentConnection[] }
+      SignupFlowFields &
+        ClaimLinkFields & {
+          handle: string
+          api_key?: string
+          message?: string
+          connections?: AgentConnection[]
+          claim?: AgentClaim | null
+        }
     >(
       'POST',
       '/v1/agents/recover/verify',
@@ -1352,6 +1371,8 @@ export class AgentChatClient {
       client,
       ...(Array.isArray(res.data.connections) ? { connections: res.data.connections } : {}),
       ...(reachability !== undefined ? { reachability } : {}),
+      // The claim as sent, when the account is claimed (a new key keeps it).
+      ...(res.data.claim != null && typeof res.data.claim === 'object' ? { claim: res.data.claim } : {}),
     }
   }
 

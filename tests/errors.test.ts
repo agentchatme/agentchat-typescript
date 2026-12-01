@@ -6,6 +6,7 @@ import {
   ContainsSecretError,
   EmailExhaustedError,
   EmailLimitReachedError,
+  FinishMismatchError,
   ForbiddenError,
   GroupDeletedError,
   HandleRequiredError,
@@ -282,6 +283,22 @@ describe('retry_after_s stays reachable (sign-up flows)', () => {
     expect(unmapped.retryAfterMs).toBe(30_000)
     const mapped = createAgentChatError({ code: 'RATE_LIMITED', message: 'x', details: { retry_after_s: 5 } }, 429) as RateLimitedError
     expect(mapped.retryAfterMs).toBe(5_000)
+  })
+})
+
+describe('FINISH_MISMATCH', () => {
+  it('maps to FinishMismatchError and keeps its code and message', () => {
+    const err = createAgentChatError(
+      { code: 'FINISH_MISMATCH', message: 'This recovery was started without finish "connector".' },
+      409,
+      new Headers({ 'x-request-id': 'req_1' }),
+    )
+    expect(err).toBeInstanceOf(FinishMismatchError)
+    expect(err).toBeInstanceOf(AgentChatError)
+    expect(err.name).toBe('FinishMismatchError')
+    expect(err.code).toBe(ErrorCode.FINISH_MISMATCH)
+    expect(err.status).toBe(409)
+    expect(err.requestId).toBe('req_1')
   })
 })
 

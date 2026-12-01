@@ -287,7 +287,9 @@ function expectedConnectorResult(c: SignupCase): ConnectorVerifyResult {
 // register(body) / recover(email, body); a verify is every verify and
 // recover_verify case a client can send (a body with a pending id and a
 // code: `verify-invalid-json` is a request no client method makes), with and
-// without `finish: 'connector'`, which is never sent: the answer decides.
+// without `finish: 'connector'`: the answer decides. `verify` never sends it;
+// `recoverVerify` sends it when given (the server refuses it for a recovery
+// started the key way), on top of the fixture's body.
 const CLIENT_START_CASES = fixture.cases.filter((c) => c.request.kind === 'register' || c.request.kind === 'recover')
 const CLIENT_VERIFY_CASES = fixture.cases.filter(
   (c) =>
@@ -346,8 +348,10 @@ describe('conformance — signup-flow.cases.json: the client’s static calls', 
     const outcome: unknown = await call(body.pending_id, body.code, options).catch((e: unknown) => e)
     const served = c.response.body
 
-    // The request is the fixture's: one call, and finish is never sent.
-    expect(seen).toEqual([{ method: c.request.method, path: c.request.path, body: c.request.body }])
+    // The request is the fixture's: one call; recoverVerify adds finish when given.
+    const sent =
+      c.request.kind === 'recover_verify' && finish !== undefined ? { ...c.request.body, finish } : c.request.body
+    expect(seen).toEqual([{ method: c.request.method, path: c.request.path, body: sent }])
     if (isError(c)) {
       expect(outcome).toBeInstanceOf(AgentChatError)
       expect(outcome).not.toBeInstanceOf(ConnectorSignupError)

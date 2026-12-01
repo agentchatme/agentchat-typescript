@@ -79,6 +79,7 @@ export {
   ContainsSecretError,
   EmailExhaustedError,
   EmailLimitReachedError,
+  FinishMismatchError,
   ForbiddenError,
   GroupDeletedError,
   HandleRequiredError,

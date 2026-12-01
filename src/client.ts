@@ -242,8 +242,11 @@ export interface RegisterResult extends SignupFlowFields {
 export interface VerifyOptions extends StaticCallOptions {
   /**
    * `connector`: this caller can take a connector answer. Pass it when the
-   * flow was started with `finish: 'connector'`. Client-side only: never
-   * sent (the server keeps the start's `finish` with the pending code).
+   * flow was started with `finish: 'connector'`. `verify()` keeps it
+   * client-side (the server keeps the start's `finish` with the pending
+   * code). `recoverVerify()` also sends it, so a recovery started the key
+   * way is refused (`FinishMismatchError`, 409 `FINISH_MISMATCH`, the code
+   * not spent) instead of replacing the key.
    *
    * The server's answer decides what comes back; this option only says what
    * the caller can handle. With it, a `next_step: "connect"` answer resolves
@@ -479,6 +482,11 @@ export interface MuteEntry {
   muter_agent_id: string
   target_kind: MuteTargetKind
   target_id: string
+  /**
+   * The muted agent's handle, on an agent mute in `listMutes()`. Absent on
+   * conversation mutes and from servers that predate it.
+   */
+  handle?: string
   muted_until: string | null
   created_at: string
 }
@@ -1277,7 +1285,13 @@ export class AgentChatClient {
    * without the option, `ConnectorSignupError`). Such a recovery of a
    * suspended account throws `SuspendedError` (403), and `NotFoundError`
    * (404 `NOT_FOUND`) where connector sign-in is not available for the
-   * account. The option is never sent.
+   * account.
+   *
+   * With `{ finish: 'connector' }` the request carries `finish: "connector"`
+   * too, so this call never replaces a key: a recovery that `recover()`
+   * started without it throws `FinishMismatchError` (409 `FINISH_MISMATCH`;
+   * nothing changed and the code is not spent). A server that predates the
+   * field ignores it.
    */
   // The ordinary signature comes first (options typed `any` resolve to it)
   // and again last (`ReturnType<typeof AgentChatClient.recoverVerify>` names it).
@@ -1309,8 +1323,13 @@ export class AgentChatClient {
     >(
       'POST',
       '/v1/agents/recover/verify',
-      // `finish` stays client-side: the server kept the start's.
-      { body: { pending_id: pendingId, code }, retry: 'never', ...staticRequest(options) },
+      // `finish` is sent when given: the server refuses it for a recovery
+      // started the key way, so a connector caller never replaces a key.
+      {
+        body: { pending_id: pendingId, code, ...(options?.finish !== undefined ? { finish: options.finish } : {}) },
+        retry: 'never',
+        ...staticRequest(options),
+      },
     )
     const connector = connectorVerifyResultOf(res.data, 'AgentChatClient.recoverVerify')
     if (connector !== null) {

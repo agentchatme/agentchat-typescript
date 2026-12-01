@@ -178,8 +178,12 @@ export type { GetTextsOptions, Texts, TextsRuntime } from './texts.js'
 
 export type {
   AttachmentMime,
+  CreateAttachmentUploadRequest,
+  CreateAvatarUploadRequest,
+  CreateGroupAvatarUploadRequest,
   CreateUploadRequest,
   CreateUploadResponse,
+  UploadPurpose,
 } from './attachment.js'
 export { ALLOWED_ATTACHMENT_MIME, MAX_ATTACHMENT_SIZE } from './attachment.js'
 

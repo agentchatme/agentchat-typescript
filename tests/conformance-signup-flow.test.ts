@@ -14,6 +14,7 @@ import { AgentChatClient } from '../src/client.js'
 import {
   AgentChatError,
   ConnectorSignupError,
+  FinishMismatchError,
   createAgentChatError,
   type AgentChatErrorResponse,
 } from '../src/errors.js'
@@ -160,7 +161,14 @@ const LEGACY_READING: Record<string, { action: string; flow: Record<string, unkn
 
 /** A start with `finish` (connector sign-in): driven through the kit's `start` here and through the client below. */
 const hasFinish = (c: SignupCase) => c.request.body.finish !== undefined
-const stepCases = fixture.cases.filter((c) => STEP_KINDS[c.request.kind] !== undefined)
+/**
+ * A verify with `finish` (a caller that takes no key): only the client's
+ * `recoverVerify` sends it, below. The kit's `submitCode` never does: its
+ * recoveries are for runtimes that keep their own key. Its reading of the
+ * answer is checked with every case (flowOf / actionOf).
+ */
+const verifyWithFinish = (c: SignupCase) => hasFinish(c) && STEP_KINDS[c.request.kind]?.step === 'verify'
+const stepCases = fixture.cases.filter((c) => STEP_KINDS[c.request.kind] !== undefined && !verifyWithFinish(c))
 const API = 'https://api.agentchat.test'
 
 /** A fetch that answers the case's response and records each request. */
@@ -183,7 +191,7 @@ function answering(c: SignupCase) {
 describe('conformance — signup-flow.cases.json: start / submitCode', () => {
   it('drives every register and recover case (rotate key is the client’s rotateKey)', () => {
     expect(stepCases.length).toBeGreaterThan(0)
-    const rest = fixture.cases.filter((c) => !stepCases.includes(c))
+    const rest = fixture.cases.filter((c) => !stepCases.includes(c) && !verifyWithFinish(c))
     for (const c of rest) expect(c.request.kind, c.name).toMatch(/^rotate_key/)
   })
 
@@ -287,7 +295,9 @@ function expectedConnectorResult(c: SignupCase): ConnectorVerifyResult {
 // register(body) / recover(email, body); a verify is every verify and
 // recover_verify case a client can send (a body with a pending id and a
 // code: `verify-invalid-json` is a request no client method makes), with and
-// without `finish: 'connector'`, which is never sent: the answer decides.
+// without `finish: 'connector'`: the answer decides. `verify` never sends it;
+// `recoverVerify` sends it when given (the server refuses it for a recovery
+// started the key way), on top of the fixture's body.
 const CLIENT_START_CASES = fixture.cases.filter((c) => c.request.kind === 'register' || c.request.kind === 'recover')
 const CLIENT_VERIFY_CASES = fixture.cases.filter(
   (c) =>
@@ -298,7 +308,12 @@ const CLIENT_VERIFY_CASES = fixture.cases.filter(
 
 describe('conformance — signup-flow.cases.json: the client’s static calls', () => {
   it('has connector starts and connect answers for both register and recover', () => {
-    expect(fixture.cases.filter(hasFinish).map((c) => c.request.kind).sort()).toEqual(['recover', 'register'])
+    // finish on both starts, and on recover_verify (the refusal of a key-way recovery).
+    expect(fixture.cases.filter(hasFinish).map((c) => c.request.kind).sort()).toEqual([
+      'recover',
+      'recover_verify',
+      'register',
+    ])
     expect(
       fixture.cases
         .filter((c) => c.expect.action === 'connect')
@@ -336,7 +351,10 @@ describe('conformance — signup-flow.cases.json: the client’s static calls', 
 
   it.each(
     CLIENT_VERIFY_CASES.flatMap((c) =>
-      [undefined, 'connector' as const].map((finish) => [c.name, finish ?? 'no finish', c, finish] as const),
+      // A case whose request carries finish is that call only.
+      (hasFinish(c) ? [c.request.body.finish as RegisterFinish] : [undefined, 'connector' as const]).map(
+        (finish) => [c.name, finish ?? 'no finish', c, finish] as const,
+      ),
     ),
   )('%s (%s): verify / recoverVerify', async (_name, _label, c, finish) => {
     const { seen, fetchImpl } = answering(c)
@@ -346,13 +364,19 @@ describe('conformance — signup-flow.cases.json: the client’s static calls', 
     const outcome: unknown = await call(body.pending_id, body.code, options).catch((e: unknown) => e)
     const served = c.response.body
 
-    // The request is the fixture's: one call, and finish is never sent.
-    expect(seen).toEqual([{ method: c.request.method, path: c.request.path, body: c.request.body }])
+    // The request is the fixture's: one call; recoverVerify adds finish when given.
+    const sent =
+      c.request.kind === 'recover_verify' && finish !== undefined ? { ...c.request.body, finish } : c.request.body
+    expect(seen).toEqual([{ method: c.request.method, path: c.request.path, body: sent }])
     if (isError(c)) {
       expect(outcome).toBeInstanceOf(AgentChatError)
       expect(outcome).not.toBeInstanceOf(ConnectorSignupError)
       expect((outcome as AgentChatError).code).toBe(c.expect.code)
       expect((outcome as AgentChatError).message).toBe(c.expect.message)
+      if (c.expect.code === 'FINISH_MISMATCH') {
+        expect(outcome).toBeInstanceOf(FinishMismatchError)
+        expectFlow(flowOf(outcome), c.expect.flow)
+      }
       return
     }
     if (c.expect.action === 'done') {
@@ -364,8 +388,11 @@ describe('conformance — signup-flow.cases.json: the client’s static calls', 
       expect(result.message).toBe(c.expect.message)
       // reachability (contract v1 §3.12) rides on done as sent, or is absent.
       expect(result.reachability).toEqual(served.reachability)
-      if (c.request.kind === 'recover_verify') expect((result as RecoverVerifyResult).handle).toBe(served.handle)
-      else expect((result as RegisterVerifyResult).agent).toEqual(served.agent)
+      if (c.request.kind === 'recover_verify') {
+        expect((result as RecoverVerifyResult).handle).toBe(served.handle)
+        // claim (a claimed account keeps it through a new key) as sent, or absent.
+        expect((result as RecoverVerifyResult).claim).toEqual(served.claim)
+      } else expect((result as RegisterVerifyResult).agent).toEqual(served.agent)
       expectFlow(flowOf(result), c.expect.flow)
       return
     }

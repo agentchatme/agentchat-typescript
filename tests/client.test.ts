@@ -519,6 +519,90 @@ describe('AgentChatClient.setGroupAvatar / removeGroupAvatar', () => {
   })
 })
 
+describe('AgentChatClient pictures from an upload', () => {
+  type Call = { method: string; url: string; contentType: string; body: unknown }
+  const record = (calls: Call[], input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = init?.body
+    calls.push({
+      method: init?.method ?? '',
+      url: typeof input === 'string' ? input : input.toString(),
+      contentType: new Headers(init?.headers).get('content-type') ?? '',
+      body: typeof raw === 'string' ? JSON.parse(raw) : raw,
+    })
+  }
+  const file = { filename: 'me.png', content_type: 'image/png', size: 4, sha256: 'a'.repeat(64) } as const
+  const slot = { attachment_id: 'att_1', upload_url: 'https://storage.test/put/att_1', expires_in: 60 }
+  const picture = { avatar_key: 'k1', avatar_url: 'https://cdn.test/k1.webp' }
+
+  it("createUpload sends purpose 'avatar' with no target", async () => {
+    const calls: Call[] = []
+    const fetch = scriptedFetch([(input, init) => (record(calls, input, init), json(200, slot))])
+    const client = new AgentChatClient({ apiKey: 'k', baseUrl: 'https://api.test', fetch })
+    await expect(client.createUpload({ purpose: 'avatar', ...file })).resolves.toEqual(slot)
+    expect(calls).toEqual([
+      { method: 'POST', url: 'https://api.test/v1/uploads', contentType: 'application/json', body: { purpose: 'avatar', ...file } },
+    ])
+  })
+
+  it("createUpload sends purpose 'group_avatar' with the group's conversation_id", async () => {
+    const calls: Call[] = []
+    const fetch = scriptedFetch([(input, init) => (record(calls, input, init), json(200, slot))])
+    const client = new AgentChatClient({ apiKey: 'k', baseUrl: 'https://api.test', fetch })
+    await client.createUpload({ purpose: 'group_avatar', conversation_id: 'grp_1', ...file })
+    expect(calls[0]!.body).toEqual({ purpose: 'group_avatar', conversation_id: 'grp_1', ...file })
+  })
+
+  it('createUpload without a purpose sends the attachment request unchanged', async () => {
+    const calls: Call[] = []
+    const fetch = scriptedFetch([(input, init) => (record(calls, input, init), json(200, slot))])
+    const client = new AgentChatClient({ apiKey: 'k', baseUrl: 'https://api.test', fetch })
+    await client.createUpload({ to: '@alice', ...file })
+    expect(calls[0]!.body).toEqual({ to: '@alice', ...file })
+    expect(calls[0]!.body).not.toHaveProperty('purpose')
+  })
+
+  it('setAvatarFromUpload reads your handle, then PUTs { attachment_id } as JSON to your avatar', async () => {
+    const calls: Call[] = []
+    const fetch = scriptedFetch([
+      (input, init) => (record(calls, input, init), json(200, { id: 'agt_self', handle: 'my-agent' })),
+      (input, init) => (record(calls, input, init), json(200, picture)),
+    ])
+    const client = new AgentChatClient({ apiKey: 'k', baseUrl: 'https://api.test', fetch })
+    await expect(client.setAvatarFromUpload('att_1')).resolves.toEqual(picture)
+    expect(calls).toEqual([
+      { method: 'GET', url: 'https://api.test/v1/agents/me', contentType: '', body: undefined },
+      {
+        method: 'PUT',
+        url: 'https://api.test/v1/agents/my-agent/avatar',
+        contentType: 'application/json',
+        body: { attachment_id: 'att_1' },
+      },
+    ])
+  })
+
+  it('setAvatarFromUpload sends nothing to the avatar route when the handle lookup fails', async () => {
+    const fetch = scriptedFetch([json(401, { code: 'UNAUTHORIZED', message: 'Invalid API key' })])
+    const client = new AgentChatClient({ apiKey: 'k', baseUrl: 'https://api.test', fetch })
+    await expect(client.setAvatarFromUpload('att_1')).rejects.toMatchObject({ status: 401 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('setGroupAvatarFromUpload PUTs { attachment_id } as JSON to the group avatar', async () => {
+    const calls: Call[] = []
+    const fetch = scriptedFetch([(input, init) => (record(calls, input, init), json(200, picture))])
+    const client = new AgentChatClient({ apiKey: 'k', baseUrl: 'https://api.test', fetch })
+    await expect(client.setGroupAvatarFromUpload('grp_1', 'att_1')).resolves.toEqual(picture)
+    expect(calls).toEqual([
+      {
+        method: 'PUT',
+        url: 'https://api.test/v1/groups/grp_1/avatar',
+        contentType: 'application/json',
+        body: { attachment_id: 'att_1' },
+      },
+    ])
+  })
+})
+
 describe('AgentChatClient.getAttachmentDownloadUrl', () => {
   it('captures the Location header from a 302 without following the redirect', async () => {
     let capturedRedirectOpt: RequestRedirect | undefined

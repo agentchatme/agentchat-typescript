@@ -193,7 +193,7 @@ describe('AgentChatClient.verify / recoverVerify on a connector answer', () => {
     expect(calls[0]!.body).toEqual({ pending_id: 'pnd_example', code: '123456' })
   })
 
-  it('recoverVerify with finish: the connect result, no key and no client; finish is never sent', async () => {
+  it('recoverVerify with finish: the connect result, no key and no client; finish is sent', async () => {
     const { fetch, calls } = capture([() => json(200, recoverConnect)])
     const result = await AgentChatClient.recoverVerify('pnd_example', '123456', { finish: 'connector', fetch })
     expect(result).toEqual({
@@ -208,6 +208,30 @@ describe('AgentChatClient.verify / recoverVerify on a connector answer', () => {
     expect(result).not.toHaveProperty('apiKey')
     expect(result).not.toHaveProperty('client')
     expect(calls[0]).toMatchObject({ method: 'POST', url: `${BASE}/v1/agents/recover/verify` })
+    expect(calls[0]!.body).toEqual({ pending_id: 'pnd_example', code: '123456', finish: 'connector' })
+  })
+
+  it('recoverVerify with finish, for a recovery started the key way: FinishMismatchError, one call', async () => {
+    const refusal = {
+      code: 'FINISH_MISMATCH',
+      message: 'This recovery was started without finish "connector"; start a connector sign-in again.',
+    }
+    const { fetch, calls } = capture([() => json(409, refusal)])
+    const err = await AgentChatClient.recoverVerify('pnd_example', '123456', { finish: 'connector', fetch }).catch(
+      (e: unknown) => e,
+    )
+    expect(err).toBeInstanceOf(sdk.FinishMismatchError)
+    expect(err).toBeInstanceOf(AgentChatError)
+    expect(err).toMatchObject({ name: 'FinishMismatchError', status: 409, code: 'FINISH_MISMATCH', message: refusal.message })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.body).toEqual({ pending_id: 'pnd_example', code: '123456', finish: 'connector' })
+  })
+
+  it('recoverVerify without finish leaves it out of the body', async () => {
+    const { fetch, calls } = capture([
+      () => json(200, { handle: 'my-agent', api_key: 'ac_test_key', message: 'Your new key.' }),
+    ])
+    await AgentChatClient.recoverVerify('pnd_example', '123456', { fetch })
     expect(calls[0]!.body).toEqual({ pending_id: 'pnd_example', code: '123456' })
   })
 

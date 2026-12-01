@@ -35,6 +35,13 @@ export const ErrorCode = {
    */
   HANDLE_REQUIRED: 'HANDLE_REQUIRED',
   /**
+   * 409 from `POST /v1/agents/recover/verify` with `finish: "connector"`:
+   * the pending recovery was started without it (the key way), so the
+   * server refused rather than replace the key. The code is not spent.
+   * Mapped to `FinishMismatchError`.
+   */
+  FINISH_MISMATCH: 'FINISH_MISMATCH',
+  /**
    * 429 from a sign-up verify call: the code's attempts are used up and the
    * pending id is gone. Repeating never succeeds; request a new code.
    * Mapped to `OtpAttemptsExhaustedError` (not `RateLimitedError`).

@@ -283,6 +283,24 @@ export class HandleRequiredError extends AgentChatError {
   }
 }
 
+/**
+ * Raised for 409 FINISH_MISMATCH from `POST /v1/agents/recover/verify`:
+ * `recoverVerify()` was called with `{ finish: 'connector' }` for a recovery
+ * that `recover()` started without it (the key way). The server refused
+ * before checking the code: nothing changed, and the code is not spent.
+ * `details` carries the flow (`next_step: "recover"`, `status: "pending"`,
+ * the pending code's fields; `integration.account.flowOf(err)` reads it),
+ * and `message` says what to do: show it as is. A connector sign-in starts
+ * over with `recover(email, { handle, finish: 'connector' })`; only a caller
+ * that wants a new key verifies the same code without `finish`.
+ */
+export class FinishMismatchError extends AgentChatError {
+  constructor(response: AgentChatErrorResponse, status: number, requestId: string | null = null) {
+    super(response, status, requestId)
+    this.name = 'FinishMismatchError'
+  }
+}
+
 /** The flow fields a sign-up answer may carry at its top level. */
 const SIGNUP_FLOW_KEYS = [
   'version',
@@ -527,6 +545,8 @@ export function createAgentChatError(
       return new EmailExhaustedError(body, status, requestId)
     case ErrorCode.HANDLE_REQUIRED:
       return new HandleRequiredError(body, status, requestId)
+    case ErrorCode.FINISH_MISMATCH:
+      return new FinishMismatchError(body, status, requestId)
     case ErrorCode.OTP_ATTEMPTS_EXHAUSTED:
       return new OtpAttemptsExhaustedError(body, status, requestId)
     case ErrorCode.ALREADY_CLAIMED:

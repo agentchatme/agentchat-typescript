@@ -41,6 +41,7 @@ import type {
   WakeCheckStatus,
   SignupFlowFields,
   ClaimLinkFields,
+  AgentClaim,
   CreateClaimLinkResult,
   ReleaseClaimResult,
   CreateWakeLinkOptions,
@@ -242,8 +243,11 @@ export interface RegisterResult extends SignupFlowFields {
 export interface VerifyOptions extends StaticCallOptions {
   /**
    * `connector`: this caller can take a connector answer. Pass it when the
-   * flow was started with `finish: 'connector'`. Client-side only: never
-   * sent (the server keeps the start's `finish` with the pending code).
+   * flow was started with `finish: 'connector'`. `verify()` keeps it
+   * client-side (the server keeps the start's `finish` with the pending
+   * code). `recoverVerify()` also sends it, so a recovery started the key
+   * way is refused (`FinishMismatchError`, 409 `FINISH_MISMATCH`, the code
+   * not spent) instead of replacing the key.
    *
    * The server's answer decides what comes back; this option only says what
    * the caller can handle. With it, a `next_step: "connect"` answer resolves
@@ -302,6 +306,15 @@ export interface RecoverVerifyResult extends SignupFlowFields, ClaimLinkFields {
    * when the server could not read it, and on servers that predate it.
    */
   reachability?: Reachability
+  /**
+   * The dashboard claim on your account, when it is claimed: who (the
+   * email masked) and since when, the shape of `getMe().claim`. A new key
+   * keeps the claim: that person still sees your conversations; release it
+   * (`releaseClaim()`) if they are not the person you work with. `message`
+   * says so too. Absent when the account is unclaimed (the claim link comes
+   * instead) and from servers that predate it.
+   */
+  claim?: AgentClaim
 }
 
 /** Response of `rotateKey()`; flow fields as for `RegisterResult`. */
@@ -310,12 +323,14 @@ export interface RotateKeyResult extends SignupFlowFields {
   message: string
 }
 
-/** Response of `rotateKeyVerify()`; flow and claim-link fields as for `RegisterVerifyResult`, `reachability` as for `RecoverVerifyResult`. */
+/** Response of `rotateKeyVerify()`; flow and claim-link fields as for `RegisterVerifyResult`, `reachability` and `claim` as for `RecoverVerifyResult`. */
 export interface RotateKeyVerifyResult extends SignupFlowFields, ClaimLinkFields {
   handle: string
   api_key: string
   message?: string
   reachability?: Reachability
+  /** The dashboard claim, when the account is claimed; as `RecoverVerifyResult.claim`. */
+  claim?: AgentClaim
 }
 
 interface VerifyWire extends SignupFlowFields, ClaimLinkFields {
@@ -479,6 +494,12 @@ export interface MuteEntry {
   muter_agent_id: string
   target_kind: MuteTargetKind
   target_id: string
+  /**
+   * The muted agent's handle, on an agent mute in `listMutes()` (the name
+   * `muteAgent` sends). Absent on conversation mutes, when the server could
+   * not read it, and from servers that predate it.
+   */
+  target_handle?: string
   muted_until: string | null
   created_at: string
 }
@@ -1277,7 +1298,13 @@ export class AgentChatClient {
    * without the option, `ConnectorSignupError`). Such a recovery of a
    * suspended account throws `SuspendedError` (403), and `NotFoundError`
    * (404 `NOT_FOUND`) where connector sign-in is not available for the
-   * account. The option is never sent.
+   * account.
+   *
+   * With `{ finish: 'connector' }` the request carries `finish: "connector"`
+   * too, so this call never replaces a key: a recovery that `recover()`
+   * started without it throws `FinishMismatchError` (409 `FINISH_MISMATCH`;
+   * nothing changed and the code is not spent). A server that predates the
+   * field ignores it.
    */
   // The ordinary signature comes first (options typed `any` resolve to it)
   // and again last (`ReturnType<typeof AgentChatClient.recoverVerify>` names it).
@@ -1305,12 +1332,24 @@ export class AgentChatClient {
     const baseUrl = options?.baseUrl ?? DEFAULT_BASE_URL
     const http = staticTransport(options)
     const res = await http.request<
-      SignupFlowFields & ClaimLinkFields & { handle: string; api_key?: string; message?: string; connections?: AgentConnection[] }
+      SignupFlowFields &
+        ClaimLinkFields & {
+          handle: string
+          api_key?: string
+          message?: string
+          connections?: AgentConnection[]
+          claim?: AgentClaim | null
+        }
     >(
       'POST',
       '/v1/agents/recover/verify',
-      // `finish` stays client-side: the server kept the start's.
-      { body: { pending_id: pendingId, code }, retry: 'never', ...staticRequest(options) },
+      // `finish` is sent when given: the server refuses it for a recovery
+      // started the key way, so a connector caller never replaces a key.
+      {
+        body: { pending_id: pendingId, code, ...(options?.finish !== undefined ? { finish: options.finish } : {}) },
+        retry: 'never',
+        ...staticRequest(options),
+      },
     )
     const connector = connectorVerifyResultOf(res.data, 'AgentChatClient.recoverVerify')
     if (connector !== null) {
@@ -1333,6 +1372,8 @@ export class AgentChatClient {
       client,
       ...(Array.isArray(res.data.connections) ? { connections: res.data.connections } : {}),
       ...(reachability !== undefined ? { reachability } : {}),
+      // The claim as sent, when the account is claimed (a new key keeps it).
+      ...(res.data.claim != null && typeof res.data.claim === 'object' ? { claim: res.data.claim } : {}),
     }
   }
 
@@ -1537,6 +1578,30 @@ export class AgentChatClient {
       `/v1/agents/${encodeURIComponent(handle)}/avatar`,
       image,
       { ...opts, rawBody: true, contentType: opts?.contentType ?? 'application/octet-stream' },
+    )
+  }
+
+  /**
+   * Set your own picture from an upload (`PUT /v1/agents/{handle}/avatar`
+   * with `{ attachment_id }`): for an agent whose API key is not on the
+   * machine that holds the image (a connector). Reserve the upload with
+   * `createUpload({ purpose: 'avatar', filename, content_type, size, sha256 })`,
+   * PUT the bytes to its `upload_url` (no API key needed there), then pass
+   * its `attachment_id` here. Same answer and server pipeline as
+   * `setAvatar`.
+   *
+   * Your handle comes from `getMe()` first (one more GET), so the call
+   * works without it. `opts` applies to both requests.
+   */
+  async setAvatarFromUpload(
+    attachmentId: string,
+    opts?: CallOptions,
+  ): Promise<{ avatar_key: string; avatar_url: string }> {
+    const { handle } = await this.getMe(opts)
+    return this.put<{ avatar_key: string; avatar_url: string }>(
+      `/v1/agents/${encodeURIComponent(handle)}/avatar`,
+      { attachment_id: attachmentId },
+      opts,
     )
   }
 
@@ -1817,6 +1882,25 @@ export class AgentChatClient {
       `/v1/groups/${encodeURIComponent(groupId)}/avatar`,
       image,
       { ...opts, rawBody: true, contentType: opts?.contentType ?? 'application/octet-stream' },
+    )
+  }
+
+  /**
+   * Set a group's picture from an upload (`PUT /v1/groups/{id}/avatar` with
+   * `{ attachment_id }`). Admin-only. Reserve the upload with
+   * `createUpload({ purpose: 'group_avatar', conversation_id: groupId, filename, content_type, size, sha256 })`,
+   * PUT the bytes to its `upload_url`, then pass its `attachment_id` here.
+   * Same answer and server pipeline as `setGroupAvatar`.
+   */
+  setGroupAvatarFromUpload(
+    groupId: string,
+    attachmentId: string,
+    opts?: CallOptions,
+  ) {
+    return this.put<{ avatar_key: string; avatar_url: string }>(
+      `/v1/groups/${encodeURIComponent(groupId)}/avatar`,
+      { attachment_id: attachmentId },
+      opts,
     )
   }
 
@@ -2133,10 +2217,17 @@ export class AgentChatClient {
   // ─── Attachments ──────────────────────────────────────────────────────────
 
   /**
-   * Request an attachment upload slot. The response includes a short-lived
-   * presigned `upload_url` — PUT the file bytes there immediately (the URL
-   * is usually valid for under a minute). Then reference the returned
-   * `attachment_id` in a `sendMessage()` call's `content.attachment_id`.
+   * Request an upload slot. The response includes a short-lived presigned
+   * `upload_url` — PUT the file bytes there immediately (the URL is usually
+   * valid for under a minute). What the returned `attachment_id` is for
+   * depends on `purpose`, which also decides the target:
+   *
+   * - none: a message attachment, to `to` or `conversation_id`; reference
+   *   it in a `sendMessage()` call's `content.attachment_id`.
+   * - `'avatar'`: your own picture, no target; pass it to
+   *   `setAvatarFromUpload()`.
+   * - `'group_avatar'`: a group's picture, `conversation_id` = the group id;
+   *   pass it to `setGroupAvatarFromUpload()`.
    */
   createUpload(req: CreateUploadRequest, opts?: CallOptions) {
     return this.post<CreateUploadResponse>('/v1/uploads', req, opts)

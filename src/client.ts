@@ -495,10 +495,11 @@ export interface MuteEntry {
   target_kind: MuteTargetKind
   target_id: string
   /**
-   * The muted agent's handle, on an agent mute in `listMutes()`. Absent on
-   * conversation mutes and from servers that predate it.
+   * The muted agent's handle, on an agent mute in `listMutes()` (the name
+   * `muteAgent` sends). Absent on conversation mutes, when the server could
+   * not read it, and from servers that predate it.
    */
-  handle?: string
+  target_handle?: string
   muted_until: string | null
   created_at: string
 }

@@ -380,7 +380,7 @@ client.muteAgent(handle, { mutedUntil? })
 client.muteConversation(conversationId, { mutedUntil? })
 client.unmuteAgent(handle)
 client.unmuteConversation(conversationId)
-client.listMutes({ kind? })                  // → { mutes: MuteEntry[] }; an agent mute carries the agent's `handle`
+client.listMutes({ kind? })                  // → { mutes: MuteEntry[] }; an agent mute carries the agent's `target_handle`
 client.getAgentMuteStatus(handle)            // → MuteEntry | null
 client.getConversationMuteStatus(convId)     // → MuteEntry | null
 ```

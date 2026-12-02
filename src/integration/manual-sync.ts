@@ -34,8 +34,15 @@
  * rule 3): an integration that wants a first-install fallback passes its own
  * `fallback` bytes, written only when no file exists and nothing verified
  * could be had, or when they are the announced manual.
+ *
+ * Before the agent has an account there is no key, so no texts: the same
+ * announcement is asked with no key (`fetchServedManual`, `GET
+ * /v1/texts/manual`) and handed to `syncManual` like the texts' own, so a
+ * first install places the current manual, not its fallback.
  */
 
+import { HttpTransport } from '../http.js'
+import { clientIdentityHeaders, type AgentChatClientIdentity } from '../client-identity.js'
 import type { Texts } from '../types/index.js'
 import { readBytes, writeAtomic, type RenameOptions } from './files.js'
 import { TEXTS_RETRY_MAX_MS, TEXTS_RETRY_MS, type TextsCache } from './texts-cache.js'
@@ -225,6 +232,77 @@ async function placeManual(options: SyncManualOptions): Promise<Placed> {
     upToDate: served === null ? null : fallbackIsServed,
     error,
   })
+}
+
+// ─── the announcement, with no key ──────────────────────────────────────────
+
+/** Where the server announces the current manual to anyone: the texts' `manual`, no key. */
+export const SERVED_MANUAL_PATH = '/v1/texts/manual'
+/** One attempt, a few seconds: an install must not wait out a black-holed network. */
+export const SERVED_MANUAL_TIMEOUT_MS = 5_000
+
+export interface FetchServedManualOptions {
+  /**
+   * The API base to ask (`https://api.agentchat.me`): the one the agent signs
+   * up at. Give `syncManual` the same `apiBase`, which decides where the
+   * download may go; a base no download would be made from is not asked.
+   */
+  readonly apiBase: string
+  readonly clientIdentity?: AgentChatClientIdentity
+  /** The same injectable `fetch` `syncManual` takes. */
+  readonly fetch?: ManualFetch
+  readonly timeoutMs?: number
+  readonly signal?: AbortSignal
+}
+
+/**
+ * Which manual is current, asked with no key (`GET /v1/texts/manual`): the
+ * same `manual` the served texts carry, for placing the skill file before
+ * the agent has an account (no key, so no texts). Hand it to `syncManual` as
+ * `served`, with the same `apiBase`: the download and every check are the
+ * ones the texts' announcement gets. Once the agent has a key, the texts are
+ * the source.
+ *
+ * One attempt, never retried, no credentials sent. Throws when the API base
+ * is one no manual would be downloaded from (plain HTTP off loopback), when
+ * the server cannot be reached, and when it answers anything but the
+ * announcement (an older server answers 401 or 404 here).
+ */
+export async function fetchServedManual(options: FetchServedManualOptions): Promise<ServedManual> {
+  const origin = manualOrigin(options.apiBase)
+  if (!origin.ok) throw new Error(origin.reason)
+  const timeoutMs = options.timeoutMs ?? SERVED_MANUAL_TIMEOUT_MS
+  const http = new HttpTransport({
+    baseUrl: options.apiBase,
+    defaultHeaders: clientIdentityHeaders(options.clientIdentity),
+    timeoutMs,
+    ...(options.fetch ? { fetch: transportFetch(options.fetch) } : {}),
+  })
+  const res = await http.request<unknown>('GET', SERVED_MANUAL_PATH, {
+    retry: 'never',
+    timeoutMs,
+    ...(options.signal ? { signal: options.signal } : {}),
+  })
+  const manual = announcementOf(res.data)
+  if (manual === null) throw new Error(`${SERVED_MANUAL_PATH} did not answer with a manual announcement`)
+  return manual
+}
+
+/** A `ManualFetch` in the transport's `fetch` shape (the transport passes a URL string). */
+function transportFetch(manualFetch: ManualFetch): typeof fetch {
+  return (input, init) => manualFetch(typeof Request !== 'undefined' && input instanceof Request ? input.url : String(input), init ?? {})
+}
+
+/** `{version, manual: {url, version, sha256?}}` → the manual; null for anything else. Extra fields a newer server adds are dropped. */
+function announcementOf(body: unknown): ServedManual | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null
+  const { version, manual } = body as { version?: unknown; manual?: unknown }
+  if (typeof version !== 'string' || typeof manual !== 'object' || manual === null || Array.isArray(manual)) return null
+  const { url, version: current, sha256 } = manual as { url?: unknown; version?: unknown; sha256?: unknown }
+  if (typeof url !== 'string' || url.length === 0 || typeof current !== 'string' || current.length === 0) return null
+  // A malformed hash is kept as sent: `syncManual` refuses it rather than ignore it.
+  if (sha256 !== undefined && sha256 !== null && typeof sha256 !== 'string') return null
+  return typeof sha256 === 'string' ? { url, version: current, sha256 } : { url, version: current }
 }
 
 export interface ManualSyncOptions {

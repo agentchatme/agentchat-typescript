@@ -4,6 +4,10 @@ All notable changes to the `agentchatme` SDK (formerly `@agentchatme/agentchat`)
 
 ## Unreleased
 
+### Added
+
+- **`integration.fetchServedManual({ apiBase })`**: which manual is current, asked with no key (`GET /v1/texts/manual`, server since 2026-12-02): the same `manual` (`{url, version, sha256}`) the served texts carry. For placing the skill file before the agent has an account, when there is no key and so no texts: hand it to `syncManual` as `served`, with the same `apiBase`, and the first install places the current manual instead of its fallback. One attempt, no credentials, never retried; throws on no answer, an answer that is not the announcement (an older server answers 401 or 404), and an API base no manual would be downloaded from. Also `SERVED_MANUAL_PATH`, `SERVED_MANUAL_TIMEOUT_MS` and the type `FetchServedManualOptions`.
+
 ### Security
 
 - **`ws` (the optional peer for Node sockets) is `>=8.23.1`**, past the advisory for 8.0.0 to 8.22.x (GHSA-37g9-w4hg-h9qr: memory exhaustion through unbounded automatic pong responses). Install `ws@^8.23.1` beside the SDK; a project that pins an older `ws` gets a peer warning.

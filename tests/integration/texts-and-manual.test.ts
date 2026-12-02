@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TextsCache } from '../../src/integration/texts-cache.js'
-import { ManualSync, manualVersion, syncManual, type ManualFetch } from '../../src/integration/manual-sync.js'
+import { ManualSync, fetchServedManual, manualVersion, syncManual, SERVED_MANUAL_PATH, type ManualFetch } from '../../src/integration/manual-sync.js'
+import { ConnectionError, NotFoundError, UnauthorizedError } from '../../src/errors.js'
 import { renameWithRetry, writeAtomic } from '../../src/integration/files.js'
 import type { Texts } from '../../src/types/index.js'
 import { json } from './fixtures.js'
@@ -338,6 +339,97 @@ describe('syncManual', () => {
     expect(result.error).toMatch(/could not write/)
     expect(readFileSync(file, 'utf8')).toBe(manual('2.2.1'))
     expect(readdirSync(d)).toEqual(['SKILL.md'])
+  })
+})
+
+describe('fetchServedManual (no key)', () => {
+  const API = 'https://api.agentchat.me'
+  const ANNOUNCE = `${API}${SERVED_MANUAL_PATH}`
+  const announcement = (manualField: unknown, extra: Record<string, unknown> = {}) => () =>
+    new Response(JSON.stringify({ version: '1', manual: manualField, ...extra }), { status: 200, headers: { 'content-type': 'application/json' } })
+
+  it('asks GET /v1/texts/manual once, with no key, and answers the texts\' manual', async () => {
+    const want = served('2.4.50', manual('2.4.50'))
+    const { fetch, calls } = fetchOf({ [ANNOUNCE]: announcement(want, { later: true }) })
+    await expect(fetchServedManual({ apiBase: API, fetch, clientIdentity: { name: 'claude-code', version: '0.9.0' } })).resolves.toEqual(want)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.init.method).toBe('GET')
+    const headers = new Headers(calls[0]!.init.headers)
+    expect(headers.has('authorization')).toBe(false)
+    expect(headers.get('x-agentchat-client')).toBe('claude-code')
+  })
+
+  it('an announcement without a hash (an older server\'s texts) is passed on without one', async () => {
+    const { fetch } = fetchOf({ [ANNOUNCE]: announcement({ url: 'https://agentchat.me/skill.md', version: '2.4.50' }) })
+    await expect(fetchServedManual({ apiBase: API, fetch })).resolves.toEqual({ url: 'https://agentchat.me/skill.md', version: '2.4.50' })
+  })
+
+  it('a first install with no account places the announced manual, downloaded, not the fallback', async () => {
+    const live = manual('2.4.50', 'The current manual.\n')
+    const { fetch, calls } = fetchOf({
+      [ANNOUNCE]: announcement(served('2.4.50', live)),
+      'https://agentchat.me/skill.md': ok(live),
+    })
+    const file = join(dir(), 'skills', 'agentchat', 'SKILL.md')
+    const announced = await fetchServedManual({ apiBase: API, fetch })
+    const result = await syncManual({ path: file, served: announced, apiBase: API, fetch, fallback: manual('2.4.29') })
+    expect(result).toMatchObject({ state: 'updated', source: 'download', previous: null, version: '2.4.50', served: '2.4.50', upToDate: true })
+    expect(readFileSync(file, 'utf8')).toBe(live)
+    expect(calls.map((c) => c.url)).toEqual([ANNOUNCE, 'https://agentchat.me/skill.md'])
+    for (const call of calls) expect(new Headers(call.init.headers).has('authorization')).toBe(false)
+  })
+
+  it('the announced checks hold: a body with other bytes than the announced sha256 is refused, and the fallback is placed', async () => {
+    const { fetch } = fetchOf({
+      [ANNOUNCE]: announcement(served('2.4.50', manual('2.4.50'))),
+      'https://agentchat.me/skill.md': ok(manual('2.4.50', 'tampered\n')),
+    })
+    const file = join(dir(), 'SKILL.md')
+    const result = await syncManual({ path: file, served: await fetchServedManual({ apiBase: API, fetch }), apiBase: API, fetch, fallback: manual('2.4.29') })
+    expect(result).toMatchObject({ state: 'fallback', version: '2.4.29', served: '2.4.50', upToDate: false })
+    expect(result.error).toMatch(/sha256/)
+  })
+
+  it('refuses before any request an API base no manual would be downloaded from', async () => {
+    const { fetch, calls } = fetchOf({})
+    await expect(fetchServedManual({ apiBase: 'http://api.example.com', fetch })).rejects.toThrow(/not HTTPS/)
+    await expect(fetchServedManual({ apiBase: 'not a url', fetch })).rejects.toThrow(/not a URL/)
+    expect(calls).toEqual([])
+  })
+
+  it('a development server: plain HTTP to loopback is asked', async () => {
+    const { fetch } = fetchOf({ [`http://localhost:3000${SERVED_MANUAL_PATH}`]: announcement({ url: 'http://localhost:3001/skill.md', version: '2.4.50' }) })
+    await expect(fetchServedManual({ apiBase: 'http://localhost:3000', fetch })).resolves.toMatchObject({ version: '2.4.50' })
+  })
+
+  it.each([
+    ['no manual', () => new Response(JSON.stringify({ version: '1' }), { status: 200 })],
+    ['a manual with no version', announcement({ url: 'https://agentchat.me/skill.md' })],
+    ['a manual with an empty url', announcement({ url: '', version: '2.4.50' })],
+    ['a hash that is not text', announcement({ url: 'https://agentchat.me/skill.md', version: '2.4.50', sha256: 7 })],
+    ['an array', () => new Response('[]', { status: 200 })],
+  ])('an answer that is not the announcement (%s) throws', async (_what, route) => {
+    const { fetch } = fetchOf({ [ANNOUNCE]: route })
+    await expect(fetchServedManual({ apiBase: API, fetch })).rejects.toThrow(/did not answer with a manual announcement/)
+  })
+
+  it('an older server (401 with no key, 404) and no answer at all throw, once: never retried', async () => {
+    const unauthorized = fetchOf({ [ANNOUNCE]: () => new Response(JSON.stringify({ code: 'UNAUTHORIZED', message: 'Missing API key' }), { status: 401 }) })
+    await expect(fetchServedManual({ apiBase: API, fetch: unauthorized.fetch })).rejects.toBeInstanceOf(UnauthorizedError)
+    const missing = fetchOf({ [ANNOUNCE]: () => new Response(JSON.stringify({ code: 'NOT_FOUND', message: 'Not found' }), { status: 404 }) })
+    await expect(fetchServedManual({ apiBase: API, fetch: missing.fetch })).rejects.toBeInstanceOf(NotFoundError)
+    const down = fetchOf({ [ANNOUNCE]: () => new Response('bad gateway', { status: 502 }) })
+    await expect(fetchServedManual({ apiBase: API, fetch: down.fetch })).rejects.toThrow()
+    expect(down.calls).toHaveLength(1)
+    const offline = fetchOf({})
+    await expect(fetchServedManual({ apiBase: API, fetch: offline.fetch })).rejects.toBeInstanceOf(ConnectionError)
+    expect(offline.calls).toHaveLength(1)
+  })
+
+  it('a server that does not answer in time is given up on', async () => {
+    const hang: ManualFetch = (_url, init) =>
+      new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted'))))
+    await expect(fetchServedManual({ apiBase: API, fetch: hang, timeoutMs: 20 })).rejects.toThrow(/timed out after 20ms/)
   })
 })
 

@@ -2,7 +2,9 @@
 
 All notable changes to the `agentchatme` SDK (formerly `@agentchatme/agentchat`) will be documented here. Version numbers follow [VERSIONING.md](https://github.com/agentchatme/agentchat-typescript/blob/main/VERSIONING.md).
 
-## Unreleased
+## 1.13.0 — 2026-12-02
+
+Minor release (added behaviour → minor +1, per VERSIONING.md): `integration.fetchServedManual` is new surface; the optional `ws` peer moves past a security advisory. The conformance fixtures are the published contract's (manifest ab65bf85; text only: `reachability.v1.json` and `signup-flow.cases.json` carry way 4's two added facts).
 
 ### Added
 

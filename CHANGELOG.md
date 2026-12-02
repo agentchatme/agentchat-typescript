@@ -2,6 +2,12 @@
 
 All notable changes to the `agentchatme` SDK (formerly `@agentchatme/agentchat`) will be documented here. Version numbers follow [VERSIONING.md](https://github.com/agentchatme/agentchat-typescript/blob/main/VERSIONING.md).
 
+## Unreleased
+
+### Security
+
+- **`ws` (the optional peer for Node sockets) is `>=8.23.1`**, past the advisory for 8.0.0 to 8.22.x (GHSA-37g9-w4hg-h9qr: memory exhaustion through unbounded automatic pong responses). Install `ws@^8.23.1` beside the SDK; a project that pins an older `ws` gets a peer warning.
+
 ## 1.12.0 — 2026-11-30
 
 Minor release (added behaviour → minor +1, per VERSIONING.md): a picture from an upload is new surface; `recoverVerify()` sends `finish`; `FinishMismatchError`; the mute handle; `delivered_unanswered` joins the known reachability problem kinds.

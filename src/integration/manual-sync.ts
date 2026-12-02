@@ -290,7 +290,7 @@ export async function fetchServedManual(options: FetchServedManualOptions): Prom
 
 /** A `ManualFetch` in the transport's `fetch` shape (the transport passes a URL string). */
 function transportFetch(manualFetch: ManualFetch): typeof fetch {
-  return (input, init) => manualFetch(input instanceof Request ? input.url : String(input), init ?? {})
+  return (input, init) => manualFetch(typeof Request !== 'undefined' && input instanceof Request ? input.url : String(input), init ?? {})
 }
 
 /** `{version, manual: {url, version, sha256?}}` → the manual; null for anything else. Extra fields a newer server adds are dropped. */
